@@ -1,32 +1,59 @@
 import { NextResponse } from "next/server";
-import { prisma } from "../../../lib/prisma";
+import { PrismaClient } from "@prisma/client";
+import { getServerSession } from "next-auth"; 
+import { z } from "zod"; // 1. Import Zod
 
-export async function POST(request: Request) {
+const prisma = new PrismaClient();
+
+// 2. Define the strict security rules for the incoming data
+const documentSchema = z.object({
+  // Must be a string, and max 100,000 characters to prevent database crashing
+  content: z.string().max(100000, "Document is too large"),
+});
+
+export async function POST(req: Request) {
   try {
-    // 1. Grab the JSON data sent from your BlockNote editor
-    const body = await request.json();
+    const session = await getServerSession();
     
-    // 2. Look in the database to see if a document already exists
-    let document = await prisma.document.findFirst();
-
-    if (document) {
-      // If a document exists, UPDATE it with the new text
-      document = await prisma.document.update({
-        where: { id: document.id },
-        data: { content: body.content },
-      });
-    } else {
-      // If no document exists yet, CREATE a brand new one
-      document = await prisma.document.create({
-        data: { content: body.content },
-      });
+    if (!session || !session.user?.email) {
+      return NextResponse.json({ error: "Unauthorized: You must be logged in to save." }, { status: 401 });
     }
 
-    // 3. Tell the frontend that the save was successful!
-    return NextResponse.json({ success: true, document });
-    
+    const user = await prisma.user.findUnique({
+      where: { email: session.user.email },
+    });
+
+    if (!user) {
+      return NextResponse.json({ error: "User profile not found in database." }, { status: 404 });
+    }
+
+    // 3. Extract the data, but DO NOT trust it yet
+    const body = await req.json();
+
+    // 4. Force the incoming data through the Zod security checkpoint
+    const validation = documentSchema.safeParse(body);
+
+    // 5. If the data breaks the rules, instantly reject it with a 400 error
+    if (!validation.success) {
+      return NextResponse.json(
+        { error: "Invalid data format", details: validation.error.format() }, 
+        { status: 400 }
+      );
+    }
+
+    // 6. If it passes, use the safely verified data
+    const { content } = validation.data;
+
+    const document = await prisma.document.create({
+      data: {
+        content: content,
+        title: "Untitled Document",
+        userId: user.id, 
+      },
+    });
+
+    return NextResponse.json(document);
   } catch (error) {
-    console.error("Database Error:", error);
-    return NextResponse.json({ error: "Failed to save document" }, { status: 500 });
+    return NextResponse.json({ error: "Server error while saving." }, { status: 500 });
   }
 }
