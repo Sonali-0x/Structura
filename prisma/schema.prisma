@@ -1,0 +1,28 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+}
+
+// 1. We are creating a brand new User table
+model User {
+  id        String     @id @default(cuid())
+  email     String     @unique
+  name      String?
+  documents Document[] // This tells Prisma a user can own multiple documents
+}
+
+// 2. We are updating the Document table
+model Document {
+  id        String   @id @default(cuid())
+  title     String   @default("Untitled Document")
+  content   String?  
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // 3. This securely links every document to a specific user
+  userId    String?
+  user      User?    @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
